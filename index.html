@@ -1,0 +1,795 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#03080f">
+<link rel="manifest" href="manifest.json">
+<meta name="mobile-web-app-capable" content="yes">
+<title>eHealth Mobile Sensor</title>
+<!--
+  ╔══════════════════════════════════════════════════╗
+  ║   RASPBERRY PI MOSQUITTO WEBSOCKET SETUP        ║
+  ║                                                  ║
+  ║  1. sudo nano /etc/mosquitto/conf.d/ws.conf      ║
+  ║     Add:  listener 9001                          ║
+  ║           protocol websockets                    ║
+  ║           allow_anonymous false                  ║
+  ║           password_file /etc/mosquitto/passwd    ║
+  ║                                                  ║
+  ║  2. sudo systemctl restart mosquitto             ║
+  ║                                                  ║
+  ║  For iOS (DeviceMotion needs HTTPS or localhost) ║
+  ║  Serve from Pi:  python3 -m http.server 8080     ║
+  ║  Open: http://[PI_IP]:8080/ehealth_mobile.html   ║
+  ╚══════════════════════════════════════════════════╝
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Syne:wght@600;700;800&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<style>
+:root{
+  --bg:#03080f;--bg2:#060e1c;--bg3:#091422;
+  --b1:#0c1f38;--b2:#132840;--b3:#1b3555;
+  --tx:#7a9abf;--txbr:#dceeff;--dim:#1e3a5a;
+  --green:#00ffa3;--red:#ff2050;--blue:#00c8ff;--amber:#ffb800;
+  --r:14px;--font-d:'DM Mono',monospace;--font-s:'Syne',sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+html,body{background:var(--bg);color:var(--tx);font-family:var(--font-s);min-height:100dvh;overscroll-behavior:none}
+::-webkit-scrollbar{width:3px}::-webkit-scrollbar-track{background:var(--bg)}::-webkit-scrollbar-thumb{background:var(--b2);border-radius:2px}
+
+/* ── App ── */
+#app{max-width:430px;margin:0 auto;display:flex;flex-direction:column;min-height:100dvh;
+  padding-top:env(safe-area-inset-top,0);padding-bottom:env(safe-area-inset-bottom,16px)}
+
+/* ── Header ── */
+header{position:sticky;top:0;z-index:50;background:rgba(3,8,15,.96);
+  backdrop-filter:blur(12px);border-bottom:1px solid var(--b1);
+  padding:13px 16px;display:flex;align-items:center;gap:10px}
+.h-title{font-size:15px;font-weight:800;letter-spacing:2px;text-transform:uppercase;
+  color:var(--txbr);flex:1;line-height:1}
+.h-sub{font-size:8px;letter-spacing:1.5px;color:var(--dim);margin-top:2px}
+.conn-dot{width:9px;height:9px;border-radius:50%;transition:background .3s,box-shadow .3s;background:var(--dim)}
+.conn-dot.connecting{background:var(--amber);animation:pdot 1s ease infinite}
+.conn-dot.connected{background:var(--green);box-shadow:0 0 7px var(--green);animation:pdot 2s ease infinite}
+@keyframes pdot{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.5;transform:scale(.8)}}
+.cfg-btn{background:var(--bg3);border:1px solid var(--b2);color:var(--tx);
+  width:38px;height:38px;border-radius:10px;font-size:18px;cursor:pointer;
+  display:flex;align-items:center;justify-content:center}
+.cfg-btn:active{border-color:var(--blue)}
+
+/* ── Main ── */
+main{flex:1;padding:13px 13px 6px;display:flex;flex-direction:column;gap:11px}
+
+/* ── Cards ── */
+.card{background:var(--bg2);border:1px solid var(--b1);border-radius:var(--r);
+  overflow:hidden;transition:border-color .4s,box-shadow .4s}
+.card.c-gps{border-color:rgba(0,200,255,.35);box-shadow:0 0 14px rgba(0,200,255,.07)}
+.card.c-steps{border-color:rgba(0,255,163,.3);box-shadow:0 0 14px rgba(0,255,163,.05)}
+.card.c-fall{border-color:rgba(255,32,80,.3);box-shadow:0 0 14px rgba(255,32,80,.07)}
+.card.c-alarm{border-color:var(--red)!important;animation:alarm 1s ease infinite}
+@keyframes alarm{0%,100%{box-shadow:0 0 18px rgba(255,32,80,.2)}50%{box-shadow:0 0 36px rgba(255,32,80,.5)}}
+
+.card-head{padding:11px 15px 10px;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--b1)}
+.card-ico{font-size:17px;line-height:1}
+.card-ttl{font-size:9.5px;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;color:var(--txbr);flex:1}
+.badge{font-size:7.5px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;
+  padding:3px 8px;border-radius:20px;border:1px solid;transition:all .3s}
+.b-off{color:var(--dim);border-color:var(--b1);background:transparent}
+.b-on{color:var(--green);border-color:rgba(0,255,163,.4);background:rgba(0,255,163,.07)}
+.b-err{color:var(--red);border-color:rgba(255,32,80,.5);background:rgba(255,32,80,.1);animation:blink .7s ease infinite}
+.b-info{color:var(--blue);border-color:rgba(0,200,255,.4);background:rgba(0,200,255,.07)}
+.b-warn{color:var(--amber);border-color:rgba(255,184,0,.4);background:rgba(255,184,0,.07)}
+@keyframes blink{0%,100%{opacity:1}50%{opacity:.35}}
+
+.card-body{padding:14px 15px}
+.card-foot{padding:10px 15px;border-top:1px solid var(--b1);display:flex;gap:8px}
+
+/* Big value */
+.big{font-family:var(--font-d);font-size:50px;font-weight:500;line-height:1;
+  letter-spacing:-2px;color:var(--dim);transition:color .5s,text-shadow .5s}
+.big.v-green{color:var(--green);text-shadow:0 0 20px rgba(0,255,163,.3)}
+.big.v-blue{color:var(--blue);text-shadow:0 0 20px rgba(0,200,255,.3)}
+.big.v-amber{color:var(--amber);text-shadow:0 0 20px rgba(255,184,0,.3)}
+.big.v-red{color:var(--red);text-shadow:0 0 20px rgba(255,32,80,.35)}
+.unit{font-size:9px;font-weight:700;letter-spacing:3px;text-transform:uppercase;color:var(--dim);margin-top:3px}
+.sub{font-size:10px;color:var(--dim);margin-top:6px;font-family:var(--font-d);letter-spacing:.5px}
+
+/* GPS */
+.gps-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.gps-lbl{font-size:8.5px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--dim);margin-bottom:3px}
+.gps-val{font-family:var(--font-d);font-size:16px;color:var(--dim);transition:color .4s;letter-spacing:-.5px}
+.gps-val.lit{color:var(--blue)}
+
+/* Progress */
+.bar-track{height:3px;background:var(--b1);border-radius:2px;margin-top:10px;overflow:hidden}
+.bar-fill{height:100%;border-radius:2px;background:linear-gradient(90deg,var(--blue),var(--green));
+  transition:width .7s ease;width:0%}
+.bar-fill.hot{background:linear-gradient(90deg,var(--amber),var(--red))}
+
+/* Accel bar */
+.accel-track{height:2px;background:var(--b1);border-radius:2px;margin-top:8px;overflow:hidden}
+.accel-fill{height:100%;border-radius:2px;background:var(--green);width:0%;transition:width .08s,background .2s}
+
+/* Fall */
+.fall-txt{font-family:var(--font-d);font-size:18px;letter-spacing:1px;color:var(--dim);transition:color .3s}
+.fall-txt.safe{color:var(--green)}
+.fall-txt.alert-anim{color:var(--red);animation:blink .5s ease infinite}
+
+/* Body temp */
+.temp-ctrl{display:flex;align-items:center;justify-content:center;gap:18px;padding:6px 0}
+.temp-adj{width:52px;height:52px;border-radius:50%;background:var(--bg3);border:1px solid var(--b2);
+  color:var(--txbr);font-size:26px;cursor:pointer;display:flex;align-items:center;justify-content:center;
+  user-select:none;transition:background .15s,border-color .15s}
+.temp-adj:active{background:var(--b2);border-color:var(--blue)}
+.temp-num{text-align:center}
+.temp-val{font-family:var(--font-d);font-size:46px;font-weight:500;color:var(--txbr);
+  letter-spacing:-2px;transition:color .4s}
+.temp-unit-lbl{font-size:13px;color:var(--dim);letter-spacing:1px}
+.temp-status{font-size:10px;font-weight:700;letter-spacing:2px;text-transform:uppercase;
+  text-align:center;margin-top:9px;padding:4px 14px;border-radius:20px;border:1px solid;
+  display:inline-block;transition:all .3s}
+.ts-normal{color:var(--green);border-color:rgba(0,255,163,.35);background:rgba(0,255,163,.06)}
+.ts-warn{color:var(--amber);border-color:rgba(255,184,0,.35);background:rgba(255,184,0,.06)}
+.ts-danger{color:var(--red);border-color:rgba(255,32,80,.4);background:rgba(255,32,80,.07)}
+.temp-status-row{text-align:center;margin-top:8px}
+.auto-row{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:10px;color:var(--dim);letter-spacing:.5px}
+.auto-row input[type=checkbox]{accent-color:var(--blue);width:15px;height:15px}
+
+/* Buttons */
+.btn{flex:1;height:44px;border-radius:10px;border:1px solid;font-family:var(--font-s);
+  font-size:10.5px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;
+  cursor:pointer;transition:all .2s;display:flex;align-items:center;justify-content:center;gap:5px}
+.btn:active{transform:scale(.97)}
+.btn-p{background:rgba(0,200,255,.08);border-color:rgba(0,200,255,.3);color:var(--blue)}
+.btn-p:active{background:rgba(0,200,255,.18)}
+.btn-s{background:rgba(0,255,163,.08);border-color:rgba(0,255,163,.3);color:var(--green)}
+.btn-d{background:rgba(255,32,80,.08);border-color:rgba(255,32,80,.3);color:var(--red)}
+.btn-n{background:var(--bg3);border-color:var(--b2);color:var(--tx)}
+.btn-stop{background:rgba(255,32,80,.07);border-color:rgba(255,32,80,.25);color:var(--red)}
+.btn-full{flex:none;width:100%}
+.sel{background:var(--bg3);border:1px solid var(--b2);color:var(--tx);font-family:var(--font-s);
+  font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;padding:0 10px;
+  height:44px;border-radius:10px;-webkit-appearance:none;min-width:90px;cursor:pointer}
+
+/* ── Fall overlay ── */
+#fall-overlay{position:fixed;inset:0;z-index:1000;background:rgba(3,8,15,.97);
+  backdrop-filter:blur(10px);display:flex;align-items:center;justify-content:center;
+  animation:fadein .25s ease}
+#fall-overlay.hidden{display:none}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.fall-card{background:var(--bg2);border:2px solid var(--red);border-radius:22px;
+  padding:36px 28px;text-align:center;max-width:300px;width:88%;
+  box-shadow:0 0 50px rgba(255,32,80,.35);animation:popin .35s cubic-bezier(.34,1.56,.64,1)}
+@keyframes popin{from{transform:scale(.75);opacity:0}to{transform:scale(1);opacity:1}}
+.fall-sos{font-size:62px;line-height:1;margin-bottom:14px;animation:sosp .65s ease infinite alternate}
+@keyframes sosp{from{transform:scale(.93)}to{transform:scale(1.07)}}
+.fall-big-ttl{font-size:26px;font-weight:800;letter-spacing:3px;text-transform:uppercase;
+  color:var(--red);margin-bottom:5px}
+.fall-sub{font-size:11px;color:var(--tx);letter-spacing:.5px;margin-bottom:22px}
+.fall-cd{font-family:var(--font-d);font-size:12px;color:var(--dim);margin-bottom:18px;letter-spacing:1px}
+.fall-cd strong{font-size:30px;color:var(--red);display:block;line-height:1.3}
+.fall-cancel{width:100%;padding:13px;border-radius:11px;background:rgba(0,255,163,.08);
+  border:1px solid rgba(0,255,163,.35);color:var(--green);font-family:var(--font-s);
+  font-size:11px;font-weight:700;letter-spacing:2px;text-transform:uppercase;cursor:pointer}
+.fall-cancel:active{background:rgba(0,255,163,.18)}
+
+/* ── Log ── */
+.log-wrap{margin:4px 13px 13px;background:var(--bg2);border:1px solid var(--b1);
+  border-radius:var(--r);overflow:hidden}
+.log-head{font-size:8.5px;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;
+  color:var(--dim);padding:7px 14px;border-bottom:1px solid var(--b1)}
+.log-body{max-height:130px;overflow-y:auto;padding:4px 0}
+.log-row{display:flex;gap:9px;padding:4px 14px;font-family:var(--font-d);font-size:9.5px;
+  line-height:1.4;border-bottom:1px solid rgba(12,31,56,.4)}
+.log-t{color:var(--dim);min-width:60px;flex-shrink:0}
+.log-m{flex:1;word-break:break-all}
+.log-ok{color:var(--green)}.log-err{color:var(--red)}.log-warn{color:var(--amber)}.log-info{color:var(--blue)}
+.log-empty{padding:9px 14px;font-size:9.5px;font-family:var(--font-d);color:var(--dim)}
+
+/* ── Settings panel ── */
+#s-overlay{position:fixed;inset:0;z-index:90;background:rgba(3,8,15,.55);
+  opacity:0;pointer-events:none;transition:opacity .3s}
+#s-overlay.open{opacity:1;pointer-events:all}
+#s-panel{position:fixed;bottom:0;left:50%;transform:translateX(-50%) translateY(100%);
+  width:100%;max-width:430px;z-index:100;background:var(--bg2);
+  border:1px solid var(--b2);border-bottom:none;border-radius:22px 22px 0 0;
+  transition:transform .35s cubic-bezier(.32,.72,0,1);
+  box-shadow:0 -8px 32px rgba(0,0,0,.5);
+  padding-bottom:env(safe-area-inset-bottom,16px)}
+#s-panel.open{transform:translateX(-50%) translateY(0)}
+.s-handle{width:34px;height:3px;border-radius:2px;background:var(--b2);margin:11px auto 7px}
+.s-head{display:flex;align-items:center;justify-content:space-between;
+  padding:7px 17px 13px;border-bottom:1px solid var(--b1)}
+.s-title{font-size:11px;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;color:var(--txbr)}
+.s-close{background:var(--bg3);border:1px solid var(--b1);color:var(--tx);
+  width:30px;height:30px;border-radius:50%;font-size:13px;cursor:pointer;
+  display:flex;align-items:center;justify-content:center}
+.s-body{padding:15px 17px 20px;display:flex;flex-direction:column;gap:11px}
+.s-lbl{font-size:8.5px;font-weight:700;letter-spacing:2px;text-transform:uppercase;color:var(--dim);margin-bottom:4px}
+.s-inp{background:var(--bg3);border:1px solid var(--b2);color:var(--txbr);
+  font-family:var(--font-d);font-size:14px;padding:11px 13px;border-radius:10px;
+  width:100%;transition:border-color .2s}
+.s-inp:focus{outline:none;border-color:var(--blue)}
+.s-row{display:flex;gap:8px}
+.s-col{display:flex;flex-direction:column}
+.s-status{font-family:var(--font-d);font-size:10.5px;letter-spacing:.5px;
+  text-align:center;padding:5px;color:var(--dim);transition:color .3s}
+.s-divider{font-size:8px;font-weight:700;letter-spacing:2px;text-transform:uppercase;
+  color:var(--dim);padding-top:4px;border-top:1px solid var(--b1)}
+.s-field-row{display:grid;grid-template-columns:1fr 80px;gap:8px}
+</style>
+</head>
+<body>
+
+<!-- Fall overlay -->
+<div id="fall-overlay" class="hidden">
+  <div class="fall-card">
+    <div class="fall-sos">🆘</div>
+    <div class="fall-big-ttl">Fall Detected</div>
+    <div class="fall-sub">Alert sent to dashboard</div>
+    <div class="fall-cd">Auto-confirming in<strong id="fall-cd-num">10</strong>seconds</div>
+    <button class="fall-cancel" id="fall-cancel-btn">✕  False Alarm — Cancel Alert</button>
+  </div>
+</div>
+
+<!-- Settings overlay -->
+<div id="s-overlay"></div>
+
+<div id="app">
+<header>
+  <span style="font-size:20px">💊</span>
+  <div>
+    <div class="h-title">eHealth Mobile</div>
+    <div class="h-sub">MOBILE SENSOR UNIT · ARDUINO2 REPLACEMENT</div>
+  </div>
+  <div id="conn-dot" class="conn-dot"></div>
+  <button class="cfg-btn" id="cfg-btn">⚙️</button>
+</header>
+
+<main>
+
+  <!-- GPS -->
+  <div class="card" id="card-gps">
+    <div class="card-head">
+      <span class="card-ico">📍</span>
+      <span class="card-ttl">GPS Location</span>
+      <span class="badge b-off" id="badge-gps">Inactive</span>
+    </div>
+    <div class="card-body">
+      <div class="gps-grid">
+        <div><div class="gps-lbl">Latitude</div><div class="gps-val" id="gps-lat">—</div></div>
+        <div><div class="gps-lbl">Longitude</div><div class="gps-val" id="gps-lon">—</div></div>
+      </div>
+      <div class="sub" id="gps-acc">Accuracy: — · Waiting for GPS fix</div>
+    </div>
+    <div class="card-foot">
+      <button class="btn btn-p" id="btn-gps">▶  Start GPS</button>
+      <select class="sel" id="gps-iv">
+        <option value="5000">5 s</option>
+        <option value="10000" selected>10 s</option>
+        <option value="30000">30 s</option>
+        <option value="60000">60 s</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Steps -->
+  <div class="card" id="card-steps">
+    <div class="card-head">
+      <span class="card-ico">👣</span>
+      <span class="card-ttl">Step Counter</span>
+      <span class="badge b-off" id="badge-steps">Inactive</span>
+    </div>
+    <div class="card-body">
+      <div class="big" id="steps-big">0</div>
+      <div class="unit">Steps Today</div>
+      <div class="bar-track"><div class="bar-fill" id="steps-bar"></div></div>
+      <div class="sub" id="steps-sub">0% of 10,000 daily goal</div>
+    </div>
+    <div class="card-foot">
+      <button class="btn btn-p" id="btn-steps">▶  Start Pedometer</button>
+      <button class="btn btn-n" id="btn-reset">↺  Reset</button>
+    </div>
+  </div>
+
+  <!-- Fall -->
+  <div class="card" id="card-fall">
+    <div class="card-head">
+      <span class="card-ico">⚠️</span>
+      <span class="card-ttl">Fall Detection</span>
+      <span class="badge b-off" id="badge-fall">Inactive</span>
+    </div>
+    <div class="card-body">
+      <div class="fall-txt" id="fall-txt">— Waiting to start —</div>
+      <div class="accel-track"><div class="accel-fill" id="accel-fill"></div></div>
+      <div class="sub" id="accel-lbl">Accelerometer: — g · Phase: idle</div>
+    </div>
+    <div class="card-foot">
+      <button class="btn btn-p" id="btn-fall">▶  Start Monitoring</button>
+      <button class="btn btn-d" id="btn-fall-test">⚡  Test</button>
+    </div>
+  </div>
+
+  <!-- Body Temp -->
+  <div class="card" id="card-temp">
+    <div class="card-head">
+      <span class="card-ico">🌡️</span>
+      <span class="card-ttl">Body Temperature</span>
+      <span class="badge b-info">Manual</span>
+    </div>
+    <div class="card-body">
+      <div class="temp-ctrl">
+        <button class="temp-adj" id="t-minus">−</button>
+        <div class="temp-num">
+          <div class="temp-val" id="temp-val">36.6</div>
+          <div class="temp-unit-lbl">°C</div>
+        </div>
+        <button class="temp-adj" id="t-plus">+</button>
+      </div>
+      <div class="temp-status-row">
+        <span class="temp-status ts-normal" id="temp-badge">✅  Normal Range</span>
+      </div>
+      <label class="auto-row">
+        <input type="checkbox" id="temp-auto">
+        Auto-publish every 30 seconds
+      </label>
+    </div>
+    <div class="card-foot">
+      <button class="btn btn-s btn-full" id="btn-temp">↑  Send to Dashboard  (/temperature/body)</button>
+    </div>
+  </div>
+
+</main>
+
+<!-- Log -->
+<div class="log-wrap">
+  <div class="log-head">📡 MQTT Activity Log</div>
+  <div class="log-body" id="log-body">
+    <div class="log-empty">No activity · Open ⚙️ to connect to your Raspberry Pi</div>
+  </div>
+</div>
+
+</div><!-- #app -->
+
+<!-- Settings panel -->
+<div id="s-panel">
+  <div class="s-handle"></div>
+  <div class="s-head">
+    <span class="s-title">⚙️  MQTT Connection</span>
+    <button class="s-close" id="s-close">✕</button>
+  </div>
+  <div class="s-body">
+    <div class="s-field-row">
+      <div class="s-col">
+        <div class="s-lbl">Raspberry Pi IP Address</div>
+        <input class="s-inp" id="s-host" type="text" value="192.168.1.100" placeholder="192.168.1.x" autocomplete="off" autocorrect="off">
+      </div>
+      <div class="s-col">
+        <div class="s-lbl">WS Port</div>
+        <input class="s-inp" id="s-port" type="number" value="9001">
+      </div>
+    </div>
+    <div class="s-row">
+      <div class="s-col" style="flex:1">
+        <div class="s-lbl">Username</div>
+        <input class="s-inp" id="s-user" type="text" value="nima" autocomplete="off">
+      </div>
+      <div class="s-col" style="flex:1">
+        <div class="s-lbl">Password</div>
+        <input class="s-inp" id="s-pass" type="password" value="nima">
+      </div>
+    </div>
+    <div class="s-row">
+      <button class="btn btn-p" style="flex:2" id="s-connect">⚡  Connect</button>
+      <button class="btn btn-n" style="flex:1" id="s-disconnect">✕  Off</button>
+    </div>
+    <div class="s-status" id="s-status">Not connected</div>
+    <div class="s-divider">Sensor Sensitivity</div>
+    <div class="s-row" style="gap:12px;align-items:center">
+      <div class="s-lbl" style="min-width:120px">Step threshold (m/s²)</div>
+      <input class="s-inp" id="s-step-thresh" type="number" value="13.5" step="0.5" min="8" max="20" style="flex:1">
+    </div>
+    <div class="s-row" style="gap:12px;align-items:center">
+      <div class="s-lbl" style="min-width:120px">Fall impact (m/s²)</div>
+      <input class="s-inp" id="s-fall-thresh" type="number" value="19" step="1" min="12" max="30" style="flex:1">
+    </div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════════════════════════
+//  eHealth Mobile Sensor App
+//  Replaces Arduino2 mobile platform
+//  Topics: /gps  /steps  /fall  /temperature/body
+// ══════════════════════════════════════════════════════
+
+// ── State ─────────────────────────────────────────────
+var mqttClient = null;
+var connected  = false;
+
+var gpsWatch = null, gpsTimer = null, gpsOn = false, lastGps = null;
+
+var stepCount = 0, stepsOn = false, stepsPubTimer = null;
+var lastStepMag = 0, lastStepTime = 0;
+
+var fallOn = false, fallState = 'idle', fallStateAt = 0;
+var fallAlertOn = false, fallCdTimer = null, fallCdSec = 10;
+
+var tempVal = 36.6, tempAutoTimer = null;
+var motionAdded = false;
+var lastMotionAt = 0;
+
+// Tunable thresholds (can be changed in settings)
+var STEP_THRESH  = 13.5;   // m/s² — peak for step
+var STEP_MIN_MS  = 280;    // ms min between steps
+var FF_THRESH    = 4.5;    // m/s² — free-fall below
+var IMP_THRESH   = 19.0;   // m/s² — impact above
+var STILL_THRESH = 11.0;   // m/s² — still after impact
+
+// ── MQTT ──────────────────────────────────────────────
+function doConnect() {
+  var host = document.getElementById('s-host').value.trim();
+  var port = parseInt(document.getElementById('s-port').value);
+  var user = document.getElementById('s-user').value.trim();
+  var pass = document.getElementById('s-pass').value;
+
+  // Update thresholds from settings
+  STEP_THRESH = parseFloat(document.getElementById('s-step-thresh').value) || 13.5;
+  IMP_THRESH  = parseFloat(document.getElementById('s-fall-thresh').value) || 19.0;
+
+  if (mqttClient) { try { mqttClient.end(true); } catch(e) {} mqttClient = null; }
+
+  var url = 'ws://' + host + ':' + port;
+  setStatus('connecting', 'Connecting to ' + host + ':' + port + '…');
+  dot('connecting');
+  log('Connecting → ' + url, 'info');
+
+  mqttClient = mqtt.connect(url, {
+    clientId: 'ehealth_mobile_' + Math.random().toString(16).slice(2, 8),
+    username: user, password: pass,
+    clean: true, reconnectPeriod: 6000, connectTimeout: 12000
+  });
+
+  mqttClient.on('connect', function() {
+    connected = true;
+    dot('connected');
+    setStatus('ok', '✅  Connected to ' + host + ':' + port);
+    log('MQTT connected ✓', 'ok');
+  });
+  mqttClient.on('error', function(e) { log('Error: ' + e.message, 'err'); });
+  mqttClient.on('offline', function() {
+    connected = false; dot(''); setStatus('err', '❌  Offline'); log('MQTT offline', 'warn');
+  });
+  mqttClient.on('reconnect', function() { dot('connecting'); log('Reconnecting…', 'info'); });
+}
+
+function doDisconnect() {
+  if (mqttClient) { try { mqttClient.end(true); } catch(e) {} mqttClient = null; }
+  connected = false; dot(''); setStatus('', 'Disconnected'); log('Disconnected', 'warn');
+}
+
+function pub(topic, payload) {
+  if (!connected || !mqttClient) { log('Not connected — cannot publish ' + topic, 'warn'); return; }
+  mqttClient.publish(topic, String(payload), { qos: 0, retain: false });
+  log('↑ ' + topic + '  →  ' + payload, 'ok');
+}
+
+function dot(s) {
+  document.getElementById('conn-dot').className = 'conn-dot' + (s ? ' ' + s : '');
+}
+function setStatus(t, msg) {
+  var el = document.getElementById('s-status');
+  el.textContent = msg;
+  el.style.color = t === 'ok' ? 'var(--green)' : t === 'err' ? 'var(--red)' : t === 'connecting' ? 'var(--amber)' : 'var(--dim)';
+}
+
+// ── GPS ───────────────────────────────────────────────
+function startGPS() {
+  if (!navigator.geolocation) { log('Geolocation not available', 'err'); return; }
+  gpsOn = true;
+  badge('badge-gps', 'Active', 'b-on');
+  document.getElementById('card-gps').classList.add('c-gps');
+  setBtn('btn-gps', '■  Stop GPS', 'btn btn-stop');
+
+  gpsWatch = navigator.geolocation.watchPosition(function(p) {
+    lastGps = { lat: p.coords.latitude, lon: p.coords.longitude };
+    var latEl = document.getElementById('gps-lat');
+    var lonEl = document.getElementById('gps-lon');
+    latEl.textContent = p.coords.latitude.toFixed(6);
+    lonEl.textContent = p.coords.longitude.toFixed(6);
+    latEl.classList.add('lit'); lonEl.classList.add('lit');
+    document.getElementById('gps-acc').textContent =
+      'Accuracy: ±' + p.coords.accuracy.toFixed(0) + ' m  ·  ' + new Date().toLocaleTimeString();
+  }, function(e) {
+    log('GPS error: ' + e.message, 'err');
+  }, { enableHighAccuracy: true, maximumAge: 3000 });
+
+  var iv = parseInt(document.getElementById('gps-iv').value);
+  gpsTimer = setInterval(function() {
+    if (lastGps) pub('/gps', JSON.stringify(lastGps));
+  }, iv);
+  log('GPS started · publish every ' + (iv / 1000) + 's', 'info');
+}
+
+function stopGPS() {
+  if (gpsWatch !== null) { navigator.geolocation.clearWatch(gpsWatch); gpsWatch = null; }
+  clearInterval(gpsTimer); gpsTimer = null;
+  gpsOn = false;
+  badge('badge-gps', 'Inactive', 'b-off');
+  document.getElementById('card-gps').classList.remove('c-gps');
+  setBtn('btn-gps', '▶  Start GPS', 'btn btn-p');
+  document.getElementById('gps-lat').classList.remove('lit');
+  document.getElementById('gps-lon').classList.remove('lit');
+  log('GPS stopped', 'warn');
+}
+
+// ── DeviceMotion ──────────────────────────────────────
+function requestMotion(cb) {
+  if (motionAdded) { cb(true); return; }
+  if (typeof DeviceMotionEvent !== 'undefined' &&
+      typeof DeviceMotionEvent.requestPermission === 'function') {
+    DeviceMotionEvent.requestPermission().then(function(r) {
+      if (r === 'granted') {
+        window.addEventListener('devicemotion', onMotion, { passive: true });
+        motionAdded = true; cb(true);
+      } else { log('Motion permission denied', 'err'); cb(false); }
+    }).catch(function(e) { log('Motion error: ' + e.message, 'err'); cb(false); });
+  } else {
+    window.addEventListener('devicemotion', onMotion, { passive: true });
+    motionAdded = true; cb(true);
+  }
+}
+
+function onMotion(e) {
+  var now = Date.now();
+  if (now - lastMotionAt < 40) return;   // ~25 Hz max
+  lastMotionAt = now;
+
+  var ag = e.accelerationIncludingGravity;
+  if (!ag) return;
+  var ax = ag.x || 0, ay = ag.y || 0, az = ag.z || 0;
+  var mag = Math.sqrt(ax * ax + ay * ay + az * az);
+
+  // Step counting
+  if (stepsOn) {
+    if (lastStepMag < STEP_THRESH && mag >= STEP_THRESH && (now - lastStepTime) > STEP_MIN_MS) {
+      stepCount++;
+      lastStepTime = now;
+      updateStepsUI();
+      if (stepCount % 50 === 0) pub('/steps', String(stepCount));
+    }
+    lastStepMag = mag;
+  }
+
+  // Fall detection
+  if (fallOn && !fallAlertOn) {
+    updateAccelUI(mag);
+    if (fallState === 'idle') {
+      if (mag < FF_THRESH) { fallState = 'freefall'; fallStateAt = now; }
+    } else if (fallState === 'freefall') {
+      if (mag > IMP_THRESH) {
+        fallState = 'impact'; fallStateAt = now;
+      } else if (now - fallStateAt > 1800) { fallState = 'idle'; }
+    } else if (fallState === 'impact') {
+      if (mag < STILL_THRESH && (now - fallStateAt) > 350) {
+        triggerFall(); fallState = 'idle';
+      } else if (now - fallStateAt > 2500) { fallState = 'idle'; }
+    }
+  }
+}
+
+function updateAccelUI(mag) {
+  var g = mag / 9.81;
+  var pct = Math.min(100, (g / 4) * 100);
+  var fill = document.getElementById('accel-fill');
+  fill.style.width = pct + '%';
+  fill.style.background = g > 2.0 ? 'var(--red)' : g > 1.1 ? 'var(--amber)' : 'var(--green)';
+  document.getElementById('accel-lbl').textContent =
+    'Accel: ' + g.toFixed(2) + ' g  ·  Phase: ' + fallState;
+}
+
+// ── Steps ─────────────────────────────────────────────
+function startSteps() {
+  stepsOn = true;
+  badge('badge-steps', 'Active', 'b-on');
+  document.getElementById('card-steps').classList.add('c-steps');
+  setBtn('btn-steps', '■  Stop', 'btn btn-stop');
+  stepsPubTimer = setInterval(function() { pub('/steps', String(stepCount)); }, 30000);
+  log('Pedometer started', 'info');
+}
+function stopSteps() {
+  stepsOn = false;
+  clearInterval(stepsPubTimer);
+  badge('badge-steps', 'Inactive', 'b-off');
+  document.getElementById('card-steps').classList.remove('c-steps');
+  setBtn('btn-steps', '▶  Start Pedometer', 'btn btn-p');
+  log('Pedometer stopped · Steps: ' + stepCount, 'warn');
+}
+function updateStepsUI() {
+  var goal = 10000, pct = Math.min(100, stepCount / goal * 100);
+  document.getElementById('steps-big').textContent = stepCount.toLocaleString();
+  document.getElementById('steps-bar').style.width = pct + '%';
+  var fill = document.getElementById('steps-bar');
+  if (pct >= 100) fill.classList.add('hot'); else fill.classList.remove('hot');
+  var icon = stepCount >= goal ? '🏆  Goal reached! ' : stepCount >= 7500 ? '💪  ' : stepCount >= 5000 ? '🔥  ' : '';
+  document.getElementById('steps-sub').textContent = pct.toFixed(0) + '% of 10,000 daily goal  ' + icon;
+  var big = document.getElementById('steps-big');
+  big.className = 'big ' + (stepCount >= goal ? 'v-green' : 'v-blue');
+}
+
+// ── Fall ──────────────────────────────────────────────
+function startFall() {
+  fallOn = true; fallState = 'idle';
+  badge('badge-fall', 'Active', 'b-on');
+  document.getElementById('card-fall').classList.add('c-fall');
+  setBtn('btn-fall', '■  Stop', 'btn btn-stop');
+  var ft = document.getElementById('fall-txt');
+  ft.textContent = '🛡️  Monitoring — Safe'; ft.className = 'fall-txt safe';
+  log('Fall detection started', 'info');
+}
+function stopFall() {
+  fallOn = false; fallState = 'idle';
+  badge('badge-fall', 'Inactive', 'b-off');
+  document.getElementById('card-fall').classList.remove('c-fall');
+  setBtn('btn-fall', '▶  Start Monitoring', 'btn btn-p');
+  var ft = document.getElementById('fall-txt');
+  ft.textContent = '— Stopped —'; ft.className = 'fall-txt';
+  document.getElementById('accel-lbl').textContent = 'Accelerometer: — g · Phase: idle';
+  log('Fall detection stopped', 'warn');
+}
+function triggerFall() {
+  fallAlertOn = true;
+  pub('/fall', '1');
+  var ft = document.getElementById('fall-txt');
+  ft.textContent = '🆘  FALL DETECTED!'; ft.className = 'fall-txt alert-anim';
+  document.getElementById('card-fall').classList.add('c-alarm');
+  badge('badge-fall', 'ALERT!', 'b-err');
+  document.getElementById('fall-overlay').classList.remove('hidden');
+  fallCdSec = 10;
+  document.getElementById('fall-cd-num').textContent = fallCdSec;
+  fallCdTimer = setInterval(function() {
+    fallCdSec--;
+    document.getElementById('fall-cd-num').textContent = fallCdSec;
+    if (fallCdSec <= 0) { clearInterval(fallCdTimer); dismissFall(false); }
+  }, 1000);
+  log('⛔ FALL DETECTED — alert sent', 'err');
+}
+function dismissFall(cancelled) {
+  clearInterval(fallCdTimer);
+  document.getElementById('fall-overlay').classList.add('hidden');
+  fallAlertOn = false;
+  document.getElementById('card-fall').classList.remove('c-alarm');
+  if (cancelled) { pub('/fall', '0'); log('Fall alert cancelled (false positive)', 'warn'); }
+  if (fallOn) {
+    var ft = document.getElementById('fall-txt');
+    ft.textContent = '🛡️  Monitoring — Safe'; ft.className = 'fall-txt safe';
+    badge('badge-fall', 'Active', 'b-on');
+  }
+}
+
+// ── Body temp ─────────────────────────────────────────
+function updateTempUI() {
+  document.getElementById('temp-val').textContent = tempVal.toFixed(1);
+  var badge = document.getElementById('temp-badge');
+  var tv = document.getElementById('temp-val');
+  if (tempVal < 35 || tempVal > 39) {
+    badge.textContent = tempVal < 35 ? '⛔  Hypothermia Risk' : '⛔  High Fever';
+    badge.className = 'temp-status ts-danger'; tv.style.color = 'var(--red)';
+  } else if (tempVal > 38) {
+    badge.textContent = '⚠️  Fever'; badge.className = 'temp-status ts-warn'; tv.style.color = 'var(--amber)';
+  } else if (tempVal > 37.5) {
+    badge.textContent = '⚠️  Slightly Elevated'; badge.className = 'temp-status ts-warn'; tv.style.color = 'var(--amber)';
+  } else {
+    badge.textContent = '✅  Normal Range'; badge.className = 'temp-status ts-normal'; tv.style.color = 'var(--green)';
+  }
+}
+
+// ── Log ───────────────────────────────────────────────
+var logArr = [];
+function log(msg, type) {
+  var t = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  logArr.unshift({ t: t, msg: msg, type: type || 'info' });
+  if (logArr.length > 12) logArr.pop();
+  var html = '';
+  for (var i = 0; i < logArr.length; i++) {
+    var e = logArr[i];
+    html += '<div class="log-row log-' + e.type + '"><span class="log-t">' + e.t + '</span><span class="log-m">' + e.msg + '</span></div>';
+  }
+  document.getElementById('log-body').innerHTML = html || '<div class="log-empty">No activity</div>';
+}
+
+// ── Helpers ───────────────────────────────────────────
+function badge(id, txt, cls) {
+  var el = document.getElementById(id); el.textContent = txt; el.className = 'badge ' + cls;
+}
+function setBtn(id, txt, cls) {
+  var el = document.getElementById(id); el.textContent = txt; el.className = cls;
+}
+function openSettings() {
+  document.getElementById('s-panel').classList.add('open');
+  document.getElementById('s-overlay').classList.add('open');
+}
+function closeSettings() {
+  document.getElementById('s-panel').classList.remove('open');
+  document.getElementById('s-overlay').classList.remove('open');
+}
+
+// ── Long-press for temp adjust ────────────────────────
+function bindHold(btnId, delta) {
+  var btn = document.getElementById(btnId);
+  var timer = null;
+  function step() { tempVal = Math.min(45, Math.max(25, parseFloat((tempVal + delta).toFixed(1)))); updateTempUI(); }
+  btn.addEventListener('pointerdown', function() { step(); timer = setInterval(step, 110); });
+  btn.addEventListener('pointerup',   function() { clearInterval(timer); });
+  btn.addEventListener('pointerleave',function() { clearInterval(timer); });
+}
+
+// ══════════════════════════════════════════════════════
+//  Init
+// ══════════════════════════════════════════════════════
+window.addEventListener('DOMContentLoaded', function() {
+
+  log('App ready · Tap ⚙️ to connect', 'info');
+  updateTempUI();
+
+  // Settings panel
+  document.getElementById('cfg-btn').onclick  = openSettings;
+  document.getElementById('s-close').onclick  = closeSettings;
+  document.getElementById('s-overlay').onclick = closeSettings;
+  document.getElementById('s-connect').onclick = doConnect;
+  document.getElementById('s-disconnect').onclick = doDisconnect;
+
+  // GPS
+  document.getElementById('btn-gps').onclick = function() {
+    if (gpsOn) stopGPS(); else startGPS();
+  };
+  document.getElementById('gps-iv').onchange = function() {
+    if (gpsOn) { stopGPS(); startGPS(); }
+  };
+
+  // Steps
+  document.getElementById('btn-steps').onclick = function() {
+    if (stepsOn) { stopSteps(); return; }
+    requestMotion(function(ok) { if (ok) startSteps(); });
+  };
+  document.getElementById('btn-reset').onclick = function() {
+    stepCount = 0; updateStepsUI();
+    document.getElementById('steps-big').className = 'big';
+    log('Step count reset', 'info');
+  };
+
+  // Fall
+  document.getElementById('btn-fall').onclick = function() {
+    if (fallOn) { stopFall(); return; }
+    requestMotion(function(ok) { if (ok) startFall(); });
+  };
+  document.getElementById('btn-fall-test').onclick = function() {
+    triggerFall(); log('Test fall triggered manually', 'warn');
+  };
+  document.getElementById('fall-cancel-btn').onclick = function() { dismissFall(true); };
+
+  // Body temp
+  bindHold('t-minus', -0.1);
+  bindHold('t-plus',   0.1);
+  document.getElementById('btn-temp').onclick = function() {
+    pub('/temperature/body', tempVal.toFixed(1));
+  };
+  document.getElementById('temp-auto').onchange = function() {
+    if (this.checked) {
+      pub('/temperature/body', tempVal.toFixed(1));
+      tempAutoTimer = setInterval(function() { pub('/temperature/body', tempVal.toFixed(1)); }, 30000);
+      log('Auto body temp enabled (every 30s)', 'info');
+    } else {
+      clearInterval(tempAutoTimer);
+      log('Auto body temp disabled', 'warn');
+    }
+  };
+});
+</script>
+<script>if("serviceWorker"in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("./sw.js").catch(function(){});});}</script>
+</body>
+</html>
